@@ -1,57 +1,68 @@
 <?php
 return [
-	'name' => null, // when uploading the language to your cloud. If null, it will use app.name instead
-	'source_locale' => 'en_US',// the language used throughout your html and code
+	// When uploading the language to your cloud. If null, app.name is used instead
+	'name' => null,
+
+	// The source locale used throughout your html and code
+	'source_locale' => 'en_US',
+
+	// Locales to maintain (other than the source locale)
 	'locales' => [
-		// add locales other than you source locale here
 		'ja_JP'
 	],
-	'default_domain' => 'messages',// default domain from the list of domains
+
+	// Default domain from the list of domains
+	'default_domain' => 'messages',
 	'domains' => [
 		'messages'
 	],
 
-	// Whether to use "emulated" mode which uses a different package to manage gettext,
-	// or to use "native" mode which uses php's built in gettext functions
-	// Emulated is the default because native causes issues sometimes
-	// 	(such as needing to have the language installed on linux for it to work, or the correct language not showing)
+	// Whether to use "emulated" mode (which uses a PHP-only gettext implementation),
+	// or "native" mode (PHP's built-in gettext extension).
+	// Emulated is the default because native requires the locale to be installed
+	// on the server and to match exactly.
 	'mode' => Corbinjurgens\QGetText\QGetTextContainer::EMULATED_MODE,
-	'max_emulated' => 3,// Max number of loaded languages at one time to prevent loading too many languages in memory. Only applies to emulated mode. Set 0 to have no limit.
 
-	// Where to load the current sites translations from and were to save to when syncing
-	// Note when using this package with git you should create the path folder used with some kind of gitignore so when
-	// you sync you dont keep changing files
-	'disk' => null,
-	'folder' => 'locale',
+	// Max number of loaded languages at one time, to prevent loading too many
+	// languages in memory. Only applies to emulated mode. Set 0 for no limit.
+	'max_emulated' => 3,
+
+	// Absolute path to the locale directory. The expected layout is:
+	//   <path>/base/<domain>.po              Master po files (the merge source)
+	//   <path>/<locale>/LC_MESSAGES/...      Per-locale po/mo files
+	// When using git, configure .gitignore appropriately on this folder so syncing
+	// does not produce uncommitted changes you do not want.
+	'path' => null,
 
 	'scan' => [
-		// folders to look to scan for text
+		// Folders to scan for translation calls
 		'in' => [
-			base_path('app'), 
+			base_path('app'),
 			base_path('resources'),
-			base_path('routes')
+			base_path('routes'),
 		],
-		// file extentions that require some kind of processing before scanning and rely on either php or js scanner
+		// File extensions that require pre-processing before scanning
+		// (e.g. blade compiles to plain PHP first, then scans the result)
 		'custom' => [
 			'.blade.php' => \Corbinjurgens\QGetText\Blade::class,
 		],
-		// extensions to be processed as php files
+		// Extensions to be processed as PHP
 		'php' => [
 			'.php',
 		],
-		// extensions to be processed as js files
+		// Extensions to be processed as JavaScript
 		'js' => [
 			'.js',
 			'.ts',
 		],
-		// what file names to look for
+		// File name patterns Finder should look for
 		'pattern' => [
 			'*.php',
 			'*.js',
 			'*.ts',
 		],
-		// what custom functions in your code are you using for this gettext implementation
-		// Used for the translation scanner
+		// Custom function names used in your code, mapped to gettext functions.
+		// This is used by the scanner to extract translatable strings.
 		'mapping' => [
 			't' => 'gettext',
 			'n' => 'ngettext',
@@ -63,10 +74,8 @@ return [
 			'dnp' => 'dnpgettext',
 			'noop' => 'gettext',
 		],
-		// if js or php uses different function you may specify
-		//'js_mapping' => []
-		//'php_mapping' => []
+		// If JS or PHP uses different functions you may specify
+		//'js_mapping' => [],
+		//'php_mapping' => [],
 	],
-
-	
 ];

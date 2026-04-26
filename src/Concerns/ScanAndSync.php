@@ -8,34 +8,35 @@ use Gettext\Translation;
 
 use Gettext\Scanner\PhpScanner;
 use Gettext\Scanner\JsScanner;
-use Gettext\Merge;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Symfony\Component\Finder\Finder;
 
 trait ScanAndSync {
 
 	/**
-	 * @param BaseTranslations[] $translations;
+	 * @param BaseTranslations[] $translations
+	 * @return BaseTranslations[]
 	 */
 	public static function keyByDomain($translations){
 		$result = [];
-		/** @var BaseTranslations */
 		foreach($translations as $translation){
 			$result[$translation->getDomain()] = $translation;
 		}
 		return $result;
 	}
 
-	public static function sync(Command $command = null){
+	public static function sync(?Command $command = null){
 		$translations_new = static::keyByDomain(static::scan());
 		$translations_existing = static::keyByDomain(static::current());
-		$domains = array_values(array_unique(array_merge(array_keys($translations_new), array_keys($translations_new))));
+		$domains = array_values(array_unique(array_merge(array_keys($translations_new), array_keys($translations_existing))));
 		if (isset($command) && !empty($translations_existing)){
 			foreach($domains as $domain){
-				if (!isset($translations_existing[$domain])) continue;
+				if (!isset($translations_existing[$domain]) || !isset($translations_new[$domain])) continue;
 
 				list($new_only, $existing_only) = static::compare($translations_new[$domain], $translations_existing[$domain]);
-				$map = static::merge($translations_new[$domain],$translations_existing[$domain], $new_only, $existing_only, $command);
+				$map = static::merge($translations_new[$domain], $translations_existing[$domain], $new_only, $existing_only, $command);
 				if ($map){
 					static::shift($translations_new[$domain], $map);
 					static::shiftCompare($map, $domain);
@@ -46,53 +47,50 @@ trait ScanAndSync {
 	}
 
 	/**
-	 * @param \Gettext\Translations[] $translations
+	 * @param BaseTranslations[] $translations
 	 */
 	public static function update($translations){
-		$disk = static::disk();
 		foreach(config('qgettext.locales') as $locale){
-			$LC_MESSAGES = $disk->folder("$locale/LC_MESSAGES");
-			if (!$LC_MESSAGES->exists()) $LC_MESSAGES->makeDirectory();
+			$LC = static::localeMessagesPath($locale);
+			static::ensureDir($LC);
 			foreach($translations as $translation){
-				$domain_file = $LC_MESSAGES->file($translation->getDomain() . '.po');
-				
-				if ($domain_file->exists()){
-					$locale_translations = $translation->mergeWith(static::fromPo($domain_file->path()));
+				$po_file = $LC . DIRECTORY_SEPARATOR . $translation->getDomain() . '.po';
+
+				if (file_exists($po_file)){
+					$locale_translations = $translation->mergeWith(static::fromPo($po_file));
 				}else{
 					$locale_translations = (clone $translation)->setLanguage($locale);
 				}
 
-				static::toPo($locale_translations, $domain_file->path());
+				static::toPo($locale_translations, $po_file);
 			}
 		}
-		$base_folder = $disk->folder('base');
-		if (!$base_folder->exists()) $base_folder->makeDirectory();
+		$base = static::basePath();
+		static::ensureDir($base);
 		foreach($translations as $translation){
-			$domain_file = $base_folder->file($translation->getDomain() . '.po');
-
-			static::toPo($translation, $domain_file->path());
+			$po_file = $base . DIRECTORY_SEPARATOR . $translation->getDomain() . '.po';
+			static::toPo($translation, $po_file);
 		}
 	}
 
 	public static function shift(BaseTranslations $translations, $map = []){
-		$disk = static::disk();
 		foreach(config('qgettext.locales') as $locale){
-			$LC_MESSAGES = $disk->folder("$locale/LC_MESSAGES");
-			if (!$LC_MESSAGES->exists()) $LC_MESSAGES->makeDirectory();
-			$domain_file = $LC_MESSAGES->file($translations->getDomain() . '.po');
+			$LC = static::localeMessagesPath($locale);
+			static::ensureDir($LC);
+			$po_file = $LC . DIRECTORY_SEPARATOR . $translations->getDomain() . '.po';
 
-			if ($domain_file->exists()){
-				$current_translations = static::fromPo($domain_file->path());
+			if (file_exists($po_file)){
+				$current_translations = static::fromPo($po_file);
 				$current_translations->remap($map);
-				static::toPo($current_translations, $domain_file->path());
+				static::toPo($current_translations, $po_file);
 			}
 		}
 	}
 
 	/**
 	 * Scan code for translations
-	 * 
-	 * @return \Gettext\Translations[]
+	 *
+	 * @return BaseTranslations[]
 	 */
 	public static function scan(){
 
@@ -101,81 +99,69 @@ trait ScanAndSync {
 			$translations[] = Translations::create($domain, config('qgettext.source_locale'));
 		}
 		$phpScanner = new PhpScanner(...$translations);
-        $phpScanner->setDefaultDomain(static::getDefaultDomain());
+		$phpScanner->setDefaultDomain(static::getDefaultDomain());
 		$phpScanner->setFunctions(config('qgettext.scan.php_mapping', []) + config('qgettext.scan.mapping'));
 
 		$jsScanner = new JsScanner(...$translations);
-        $jsScanner->setDefaultDomain(static::getDefaultDomain());
+		$jsScanner->setDefaultDomain(static::getDefaultDomain());
 		$jsScanner->setFunctions(config('qgettext.scan.js_mapping', []) + config('qgettext.scan.mapping'));
 
-		// Files to look in
 		$finder = new Finder();
-        $finder->files()->in(config('qgettext.scan.in', base_path()))->name(config('qgettext.scan.pattern', '*.php'));
-		
-        foreach($finder as $file){
+		$finder->files()->in(config('qgettext.scan.in', base_path()))->name(config('qgettext.scan.pattern', '*.php'));
+
+		foreach($finder as $file){
 			$filepath = $file->getRealPath();
-			// custom processing, can include a single file being scanned in multiple ways and will then continue to next file
-			// used for blade files to first parse into raw php, then check
+			// Custom processing: e.g. blade files compile to plain php first then scan
 			foreach(config('qgettext.scan.custom', []) as $key => $value){
-				if (\Str::endsWith($filepath, $key)){
+				if (Str::endsWith($filepath, $key)){
 					try{
 						$custom_class = new $value();
 						$custom_class->loadScanners($phpScanner, $jsScanner);
 						$custom_class->scanFile($filepath);
 					}catch(\Throwable $e){
-						\Log::error($e);
+						Log::error($e);
 					}
 					continue 2;
 				}
 			}
 
-			// php scanner
 			foreach(config('qgettext.scan.php', []) as $value){
-				if (\Str::endsWith($filepath, $value)){
+				if (Str::endsWith($filepath, $value)){
 					try{
 						$phpScanner->scanFile($filepath);
 					}catch(\Throwable $e){
-						\Log::error($e);
+						Log::error($e);
 					}
-					
 					break;
 				}
 			}
 
-			// js scanner
 			foreach(config('qgettext.scan.js', []) as $value){
-				if (\Str::endsWith($filepath, $value)){
+				if (Str::endsWith($filepath, $value)){
 					try{
 						$jsScanner->scanFile($filepath);
 					}catch(\Throwable $e){
-						\Log::error($e);
+						Log::error($e);
 					}
-					
 					break;
 				}
 			}
-			
-        }
+		}
 
 		return $translations;
 	}
 
-	public static function exampleSetHeaders(BaseTranslations $translations){
-		$translations->setLanguage('de');
-		$translations->getHeaders()->setPluralForm(2, "(n != 1)");
-	}
-
-
 	/**
 	 * Compare old and new translation key state
 	 * Finds what keys are only in new, and what are only in existing
-	 * 
-	 * @return array
+	 *
+	 * @return array{0: string[], 1: string[]} [new_only, existing_only]
 	 */
 	public static function compare(BaseTranslations $translations_new, BaseTranslations $translations_existing){
 		$trans_new = $translations_new->getTranslations();
-		$trans_new_only = [];
 		$trans_existing = $translations_existing->getTranslations();
+
+		$trans_new_only = [];
 		foreach($trans_new as $k => $v){
 			if (!isset($trans_existing[$k])){
 				$trans_new_only[] = $k;
@@ -188,20 +174,19 @@ trait ScanAndSync {
 				$trans_existing_only[] = $k;
 			}
 		}
-		
+
 		return [$trans_new_only, $trans_existing_only];
 	}
 
 	/**
-	 * Returns an array of old translation to new tranlsation
-	 * 
-	 * @return array 
+	 * Returns an array of old translation id => new translation id, or false if cancelled
+	 *
+	 * @return array|false
 	 */
 	public static function merge(BaseTranslations $translations_new, BaseTranslations $translations_existing, $trans_new_only, $trans_existing_only, Command $command){
 		$trans_new = $translations_new->getTranslations();
 		$trans_existing = $translations_existing->getTranslations();
 
-		// Command
 		$results = [];
 		$looper = $trans_new_only;
 		if (!$trans_new_only){
@@ -232,7 +217,7 @@ trait ScanAndSync {
 					continue 2;
 				}
 				if ($res === 'help'){
-					$command->info("To view current texts references, enter 'info', or 'info 1' to view a specifc text. Enter 'skip' to skip all if you know there are no changed texts");
+					$command->info("To view current text references, enter 'info', or 'info 1' to view a specific text. Enter 'skip' to skip all if you know there are no changed texts");
 					continue;
 				}
 
@@ -271,22 +256,16 @@ trait ScanAndSync {
 
 			$old = $trans_existing_only[$res - 1];
 
-			// Definitely its a changed key
-			// Check that the references
 			$ref_new = $trans_new[$new]->getReferences()->toArray();
 			$ref_existing = $trans_existing[$old]->getReferences()->toArray();
 			if ($ref_new !== $ref_existing){
-				// References are different
-				$command->info("The references between old and new text is not the same. There is a chance you have missed updating one of the texts");
+				$command->info("The references between old and new text are not the same. There is a chance you have missed updating one of the texts");
 				$command->newLine();
 
 				$command->table(
 					['Old text:', 'New text:'],
 					[
-						[
-							$old,
-							$new,
-						],
+						[$old, $new],
 						[
 							join(",", static::outputInfo($trans_existing[$old])),
 							join(",", static::outputInfo($trans_new[$new]))
@@ -318,34 +297,34 @@ trait ScanAndSync {
 		});
 	}
 
-	public static function shiftData($closure, $disk = null){
-		if (!static::disk()->folder('base')->exists()) static::disk()->folder('base')->makeDirectory();
-		$file = $file ?? static::disk()->folder('base')->file("data.json");
-		$contents = $closure($file->exists() ? json_decode($file->get(), true) : []);
-		$file->put(json_encode($contents));
+	public static function shiftData($closure){
+		$base = static::basePath();
+		static::ensureDir($base);
+		$file = $base . DIRECTORY_SEPARATOR . 'data.json';
+		$contents = $closure(file_exists($file) ? json_decode(file_get_contents($file), true) : []);
+		file_put_contents($file, json_encode($contents));
 	}
 
 	protected static function outputInfo($translation){
 		$res = [];
-
 		$join = array_map(function($item){
 			return join(",", $item);
-		},$translation->getReferences()->toArray());
+		}, $translation->getReferences()->toArray());
 		foreach($join as $k => $v){
-			$res[] = $k .":" . $v;
+			$res[] = $k . ":" . $v;
 		}
 		return $res;
 	}
 
 	/**
-	 * @return \Gettext\Translations[]
+	 * @return BaseTranslations[]
 	 */
 	public static function current(){
 		$translations = [];
-		$disk = static::disk();
-		if (!$disk->folder('base')->exists()) return $translations;
+		$base = static::basePath();
+		if (!is_dir($base)) return $translations;
 
-		foreach((new Finder())->files()->in($disk->folder('base')->path())->name('*.po') as $file){
+		foreach((new Finder())->files()->in($base)->name('*.po') as $file){
 			$domain = pathinfo($file->getRelativePathname(), PATHINFO_FILENAME);
 			$translations[] = static::fromPo($file->getRealPath(), $domain);
 		}
@@ -354,17 +333,16 @@ trait ScanAndSync {
 	}
 
 	/**
-	 * Look at files in current sites locale, and save po to mo
+	 * Look at po files in the configured locales and compile to mo
 	 */
 	public static function dump(){
-		$disk = static::disk();
 		foreach(config('qgettext.locales') as $locale){
-			$LC_MESSAGES = $disk->folder("$locale/LC_MESSAGES");
-			if (!$LC_MESSAGES->exists()) continue;
+			$LC = static::localeMessagesPath($locale);
+			if (!is_dir($LC)) continue;
 
-			foreach((new Finder())->files()->in($LC_MESSAGES->path())->name('*.po') as $file){
+			foreach((new Finder())->files()->in($LC)->name('*.po') as $file){
 				$domain = pathinfo($file->getRelativePathname(), PATHINFO_FILENAME);
-				static::toMo(static::fromPo($file->getRealPath(), $domain), $LC_MESSAGES->file($domain . '.mo')->path());
+				static::toMo(static::fromPo($file->getRealPath(), $domain), $LC . DIRECTORY_SEPARATOR . $domain . '.mo');
 			}
 		}
 	}
