@@ -5,56 +5,40 @@ namespace Corbinjurgens\QGetText\Commands;
 use Illuminate\Console\Command;
 use Corbinjurgens\QGetText\QGetTextContainer as QGetText;
 
-class Scan extends Command
-{
-	
-  /**
-   * The name and signature of the console command.
-	 * sudo -u apache php artisan lang:merge
-   *
-   * @var string
-   */
-  protected $signature = 'gettext {mode=dump}';
+class Scan extends Command {
 
-  /**
-   * The console command description.
-   *
-   * @var string
-   */
-  protected $description = 'Scan current apps source code for gettext translations as configured in qgettext';
+	/**
+	 * Modes:
+	 *   scan  - Scan the project source for translation calls and write base po files
+	 *   sync  - Run scan, then interactively merge with existing po files,
+	 *           detecting renamed source strings, and write per-locale po files
+	 *   dump  - Compile per-locale po files to mo files
+	 *
+	 * @var string
+	 */
+	protected $signature = 'gettext {mode : One of scan, sync, dump}';
 
-  /**
-   * Create a new command instance.
-   *
-   * @return void
-   */
-  public function __construct()
-  {
-      parent::__construct();
-  }
+	/**
+	 * @var string
+	 */
+	protected $description = 'Scan the application source code for gettext translations as configured in qgettext';
 
-  /**
-   * Execute the console command.
-   *
-   * @return int
-   */
-  public function handle()
-  {
-
-    $mode = $this->argument('mode');
-    if ($mode == "scan"){
-      $path = QGetText::scan($this);
-      if ($path){
-        $this->info("Complete");
-      }
-    }else if ($mode == "sync"){
-      //QGetText::sync();// TODO
-      QGetText::sync($this);
-    }else if ($mode == "dump"){
-      QGetText::dump();
-      $this->info("Po converted to Mo");
-    }
-    
-    return 0;
-  }
+	public function handle(){
+		switch ($this->argument('mode')){
+			case 'scan':
+				QGetText::writeBaseTranslations(QGetText::scan());
+				$this->info('Scan complete');
+				return 0;
+			case 'sync':
+				QGetText::sync($this);
+				$this->info('Sync complete');
+				return 0;
+			case 'dump':
+				QGetText::dump();
+				$this->info('Po converted to Mo');
+				return 0;
+		}
+		$this->error('Unknown mode: ' . $this->argument('mode') . '. Expected one of scan, sync, dump.');
+		return 1;
+	}
 }
