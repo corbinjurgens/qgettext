@@ -74,7 +74,7 @@ class HelpersTest extends TestCase {
         QGetTextContainer::$translator = null;
         QGetTextContainer::$translators_emulated = [];
         QGetTextContainer::$loaded_emulated = [];
-        QGetTextContainer::$started_emulated_list = [];
+        QGetTextContainer::$emulated_locale_history = [];
         QGetTextContainer::$locale_native = null;
         QGetTextContainer::$locale = null;
         QGetTextContainer::$force_locale = null;

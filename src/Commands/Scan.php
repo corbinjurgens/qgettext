@@ -8,8 +8,6 @@ use Corbinjurgens\QGetText\QGetTextContainer as QGetText;
 class Scan extends Command {
 
 	/**
-	 * The name and signature of the console command.
-	 *
 	 * Modes:
 	 *   scan  - Scan the project source for translation calls and write base po files
 	 *   sync  - Run scan, then interactively merge with existing po files,
@@ -26,10 +24,9 @@ class Scan extends Command {
 	protected $description = 'Scan the application source code for gettext translations as configured in qgettext';
 
 	public function handle(){
-		$mode = $this->argument('mode');
-		switch ($mode){
+		switch ($this->argument('mode')){
 			case 'scan':
-				QGetText::scan();
+				QGetText::writeBaseTranslations(QGetText::scan());
 				$this->info('Scan complete');
 				return 0;
 			case 'sync':
@@ -41,7 +38,7 @@ class Scan extends Command {
 				$this->info('Po converted to Mo');
 				return 0;
 		}
-		$this->error("Unknown mode: $mode. Expected one of scan, sync, dump.");
+		$this->error('Unknown mode: ' . $this->argument('mode') . '. Expected one of scan, sync, dump.');
 		return 1;
 	}
 }

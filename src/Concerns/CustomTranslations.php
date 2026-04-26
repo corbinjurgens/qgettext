@@ -7,55 +7,68 @@ use Gettext\Translation;
 
 class CustomTranslations extends Translations {
 
-    /**
-     * Move a built translation instance into a CustomTranslations instance,
-     * preserving description, translations, headers and flags.
-     */
-    public static function move(Translations $translations){
-        $new = new static();
-        $new->description = $translations->description;
-        $new->translations = $translations->translations;
-        $new->headers = $translations->headers;
-        $new->flags = $translations->flags;
-        return $new;
-    }
+	/**
+	 * Separator placed between context and original in a Translation id.
+	 * Mirrors gettext/gettext's internal convention.
+	 */
+	const ID_SEPARATOR = "\x04";
 
-    /**
-     * Remap translations using a map of old id => new id.
-     * Translation ids are formatted as "context\004original" or just "original"
-     * when there is no context. Both forms are handled.
-     */
-    public function remap(array $map){
-        $mapped = [];
-        foreach($map as $old_id => $new_id){
-            if (!isset($this->translations[$old_id])) continue;
-            $mapped[$old_id] = $this->translations[$old_id];
-        }
+	/**
+	 * Re-class an existing Translations instance into this subclass,
+	 * preserving description, translations, headers and flags.
+	 */
+	public static function move(Translations $translations){
+		$new = new static();
+		$new->description = $translations->description;
+		$new->translations = $translations->translations;
+		$new->headers = $translations->headers;
+		$new->flags = $translations->flags;
+		return $new;
+	}
 
-        foreach($mapped as $old_id => $translation){
-            $new_id = $map[$old_id];
-            if (strpos($new_id, "\004") !== false){
-                list($context, $original) = explode("\004", $new_id, 2);
-            } else {
-                $context = '';
-                $original = $new_id;
-            }
-            $new_translation = Translation::create($context, $original);
-            $this->remove($translation);
-            $new_translation = $new_translation->mergeWith($translation);
-            $this->add($new_translation);
-        }
-    }
+	/**
+	 * Split a translation id into [context, original]. Translation ids are
+	 * formatted as "context\x04original" when a context is present, or just
+	 * "original" otherwise.
+	 *
+	 * @return array{0:string,1:string}
+	 */
+	public static function parseId(string $id): array {
+		if (strpos($id, self::ID_SEPARATOR) === false) return ['', $id];
+		[$context, $original] = explode(self::ID_SEPARATOR, $id, 2);
+		return [$context, $original];
+	}
 
-    /**
-     * addOrMerge but allow a custom id rather than deriving from $translation->getId();
-     * useful for merging translations whose source text has changed.
-     */
-    public function addOrMergeId(string $id, Translation $translation, int $mergeStrategy = 0){
-        if (isset($this->translations[$id])) {
-            return $this->translations[$id] = $this->translations[$id]->mergeWith($translation, $mergeStrategy);
-        }
-        return $this->translations[$id] = $translation;
-    }
+	/**
+	 * Remap translations using a map of old id => new id, preserving any
+	 * translated strings under the new id. Old ids that don't exist are
+	 * silently skipped.
+	 *
+	 * @param array<string,string> $map
+	 */
+	public function remap(array $map){
+		foreach($map as $oldId => $newId){
+			if (!isset($this->translations[$oldId])) continue;
+
+			$existing = $this->translations[$oldId];
+			[$context, $original] = self::parseId($newId);
+			$replacement = Translation::create($context, $original)->mergeWith($existing);
+
+			$this->remove($existing);
+			$this->add($replacement);
+		}
+	}
+
+	/**
+	 * Add or merge under an explicit id rather than the one derived from
+	 * $translation->getId(). Useful when merging translations whose source
+	 * text has changed.
+	 */
+	public function addOrMergeId(string $id, Translation $translation, int $mergeStrategy = 0){
+		if (isset($this->translations[$id])){
+			return $this->translations[$id] = $this->translations[$id]->mergeWith($translation, $mergeStrategy);
+		}
+		return $this->translations[$id] = $translation;
+	}
 
 }
